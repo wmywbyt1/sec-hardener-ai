@@ -1,6 +1,7 @@
 import os
 import json
 import argparse
+import requests
 
 # 延迟导入，若缺失则降级处理
 try:
@@ -78,7 +79,6 @@ def analyze_snapshot(data, provider="gemini"):
     except Exception as e:
         return {"error": f"AI 分析失败: {str(e)}"}
 
-    # 本地降级逻辑
     risks = ["检测到登录失败日志"] if "Failed password" in data.get("auth_log", "") else []
     return {
         "risks": risks,
@@ -87,10 +87,36 @@ def analyze_snapshot(data, provider="gemini"):
         "summary": "本地基础审计完成 (未启用 AI 深度分析)"
     }
 
+def format_markdown(report):
+    md = f"### 🛡️ SecHardener-AI 安全审计报告\n"
+    md += f"- **综合评级:** {report.get('severity_level', '未知')}\n"
+    md += f"- **概括:** {report.get('summary', '无')}\n\n"
+    md += "#### ⚠️ 风险项\n"
+    for risk in report.get('risks', []):
+        md += f"- {risk}\n"
+    md += "\n#### 💡 加固建议\n"
+    for rec in report.get('recommendations', []):
+        md += f"- `{rec}`\n"
+    return md
+
+def send_webhook(webhook_url, platform, markdown_text):
+    if platform == "dingtalk":
+        data = {"msgtype": "markdown", "markdown": {"title": "安全审计报告", "text": markdown_text}}
+    else: # feishu
+        data = {"msg_type": "markdown", "content": {"text": markdown_text}}
+    try:
+        response = requests.post(webhook_url, json=data)
+        response.raise_for_status()
+        print(f"[+] 告警已发送至 {platform}")
+    except Exception as e:
+        print(f"[-] Webhook 发送失败: {e}")
+
 def main():
     parser = argparse.ArgumentParser(description="SecHardener-AI: 多模型 Linux 安全审计工具")
     parser.add_argument("--output", "-o", default="analysis_report.json", help="输出报告文件名")
     parser.add_argument("--provider", "-p", choices=["gemini", "openai", "zhipu"], default="gemini", help="选择 AI 模型提供商")
+    parser.add_argument("--webhook", help="Webhook URL")
+    parser.add_argument("--platform", choices=["dingtalk", "feishu"], help="机器人平台")
     args = parser.parse_args()
 
     print(f"[*] 正在采集系统安全数据...")
@@ -103,6 +129,10 @@ def main():
         json.dump(report, f, indent=4, ensure_ascii=False)
     
     print(f"[+] 安全审计报告已生成: {args.output}")
+    
+    if args.webhook and args.platform:
+        md = format_markdown(report)
+        send_webhook(args.webhook, args.platform, md)
 
 if __name__ == "__main__":
     main()

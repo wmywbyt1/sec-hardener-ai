@@ -1,0 +1,8 @@
+{
+    "risks": [],
+    "recommendations": [
+        "请配置有效的 API_KEY 或安装对应的 AI SDK"
+    ],
+    "severity_level": "未知 (本地模式)",
+    "summary": "本地基础审计完成 (未启用 AI 深度分析)"
+}

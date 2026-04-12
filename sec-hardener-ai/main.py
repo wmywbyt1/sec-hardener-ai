@@ -91,12 +91,13 @@ def analyze_snapshot(data, provider="gemini"):
     ssh_cfg = data.get("ssh_config", "")
     ports = data.get("open_ports", "")
     auth_log = data.get("auth_log", "")
+    log_lower = auth_log.lower()
 
     # 1. SSH 配置检查
-    if "PermitRootLogin yes" in ssh_cfg:
+    if "permitrootlogin yes" in ssh_cfg.lower():
         risks.append("SSH 风险：允许 root 用户直接登录")
         recommendations.append("将 /etc/ssh/sshd_config 中的 PermitRootLogin 设置为 no")
-    if "PasswordAuthentication yes" in ssh_cfg or "#PasswordAuthentication" in ssh_cfg:
+    if "passwordauthentication yes" in ssh_cfg.lower() or "#passwordauthentication" in ssh_cfg.lower():
         risks.append("SSH 风险：允许密码认证，存在暴力破解风险")
         recommendations.append("建议禁用密码认证：PasswordAuthentication no，并改用 SSH 密钥")
 
@@ -109,27 +110,27 @@ def analyze_snapshot(data, provider="gemini"):
 
     # 3. 日志分析 (暴力破解, 提权, 非法尝试)
     import re
-
+    
     # 提取失败登录信息 (用户名 + IP)
     failed_attempts = re.findall(r"failed password for (?:invalid user )?(\S+) from (\d+\.\d+\.\d+\.\d+)", log_lower)
     accepted_attempts = re.findall(r"accepted password for (\S+) from (\d+\.\d+\.\d+\.\d+)", log_lower)
-
+    
     if failed_attempts:
         unique_failed = list(set(failed_attempts))
         details = [f"{user} (IP: {ip})" for user, ip in unique_failed]
         risks.append(f"登录异常：检测到 {len(failed_attempts)} 次失败登录尝试，涉及用户/IP: {', '.join(details)}")
         recommendations.append("检查是否有暴力破解攻击，建议在防火墙封禁高频攻击 IP")
-
+    
     if accepted_attempts:
         unique_accepted = list(set(accepted_attempts))
         details = [f"{user} (IP: {ip})" for user, ip in unique_accepted]
         risks.append(f"审计：以下用户近期有成功登录记录: {', '.join(details)}")
         recommendations.append("请核实上述登录来源 IP 是否为可信设备")
-
+    
     if "sudo" in log_lower:
         risks.append("权限审计：发现 sudo 提权或相关行为记录")
         recommendations.append("检查 sudo 日志记录的命令是否合法")
-
+            
     return {
         "risks": risks if risks else ["未检测到严重风险"],
         "recommendations": recommendations if recommendations else ["已通过基础审计，建议定期检查"],

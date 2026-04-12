@@ -1,7 +1,12 @@
 import os
 import json
 import argparse
-import requests
+# 延迟导入 requests
+try:
+    import requests
+    HAS_REQUESTS = True
+except ImportError:
+    HAS_REQUESTS = False
 
 # 延迟导入，若缺失则降级处理
 try:
@@ -79,11 +84,39 @@ def analyze_snapshot(data, provider="gemini"):
     except Exception as e:
         return {"error": f"AI 分析失败: {str(e)}"}
 
-    risks = ["检测到登录失败日志"] if "Failed password" in data.get("auth_log", "") else []
+    # 本地降级分析逻辑
+    risks = []
+    recommendations = []
+
+    ssh_cfg = data.get("ssh_config", "")
+    ports = data.get("open_ports", "")
+    auth_log = data.get("auth_log", "")
+
+    # 1. SSH 本地规则检查
+    if "PermitRootLogin yes" in ssh_cfg:
+        risks.append("SSH 风险：允许 root 用户直接登录")
+        recommendations.append("将 /etc/ssh/sshd_config 中的 PermitRootLogin 设置为 no")
+
+    if "PasswordAuthentication yes" in ssh_cfg or "#PasswordAuthentication" in ssh_cfg:
+        risks.append("SSH 风险：允许密码认证，存在暴力破解风险")
+        recommendations.append("建议禁用密码认证：PasswordAuthentication no，并改用 SSH 密钥")
+
+    # 2. 端口检查
+    dangerous_ports = ["21", "23"] # FTP, Telnet
+    for p in dangerous_ports:
+        if f":{p} " in ports:
+            risks.append(f"端口风险：发现高危服务端口 {p} 开放")
+            recommendations.append(f"禁用不安全的 {p} 端口服务")
+
+    # 3. 日志分析
+    if "Failed password" in auth_log:
+        risks.append("登录异常：检测到多次密码错误登录尝试")
+        recommendations.append("安装 fail2ban 以自动阻断恶意攻击 IP")
+
     return {
-        "risks": risks,
-        "recommendations": ["请配置有效的 API_KEY 或安装对应的 AI SDK"],
-        "severity_level": "未知 (本地模式)",
+        "risks": risks if risks else ["未检测到严重风险"],
+        "recommendations": recommendations if recommendations else ["已通过基础审计，建议定期检查"],
+        "severity_level": "中" if risks else "低",
         "summary": "本地基础审计完成 (未启用 AI 深度分析)"
     }
 
@@ -100,6 +133,9 @@ def format_markdown(report):
     return md
 
 def send_webhook(webhook_url, platform, markdown_text):
+    if not HAS_REQUESTS:
+        print("[-] 无法发送告警：未安装 requests 库，请执行 pip install requests")
+        return
     if platform == "dingtalk":
         data = {"msgtype": "markdown", "markdown": {"title": "安全审计报告", "text": markdown_text}}
     else: # feishu

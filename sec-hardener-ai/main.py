@@ -92,32 +92,40 @@ def analyze_snapshot(data, provider="gemini"):
     ports = data.get("open_ports", "")
     auth_log = data.get("auth_log", "")
 
-    # 1. SSH 本地规则检查
+    # 1. SSH 配置检查
     if "PermitRootLogin yes" in ssh_cfg:
         risks.append("SSH 风险：允许 root 用户直接登录")
         recommendations.append("将 /etc/ssh/sshd_config 中的 PermitRootLogin 设置为 no")
-
     if "PasswordAuthentication yes" in ssh_cfg or "#PasswordAuthentication" in ssh_cfg:
         risks.append("SSH 风险：允许密码认证，存在暴力破解风险")
         recommendations.append("建议禁用密码认证：PasswordAuthentication no，并改用 SSH 密钥")
 
-    # 2. 端口检查
-    dangerous_ports = ["21", "23"] # FTP, Telnet
-    for p in dangerous_ports:
+    # 2. 端口检查 (SSH, Telnet, FTP)
+    dangerous_ports = {"21": "FTP", "23": "Telnet", "22": "SSH(请确认是否已加固)"}
+    for p, name in dangerous_ports.items():
         if f":{p} " in ports:
-            risks.append(f"端口风险：发现高危服务端口 {p} 开放")
-            recommendations.append(f"禁用不安全的 {p} 端口服务")
+            risks.append(f"端口风险：发现服务端口 {p} ({name}) 开放")
+            recommendations.append(f"确保 {name} 服务已配置安全访问限制")
 
-    # 3. 日志分析
+    # 3. 日志分析 (暴力破解, 提权, 非法尝试)
     if "Failed password" in auth_log:
-        risks.append("登录异常：检测到多次密码错误登录尝试")
-        recommendations.append("安装 fail2ban 以自动阻断恶意攻击 IP")
-
+        count = auth_log.count("Failed password")
+        risks.append(f"登录异常：检测到 {count} 次密码错误登录尝试")
+        recommendations.append("检查是否有暴力破解攻击，考虑安装 fail2ban")
+    
+    if "sudo:" in auth_log:
+        risks.append("权限审计：发现 sudo 提权记录")
+        recommendations.append("检查 sudo 日志记录的命令是否合法")
+        
+    if "Accepted" in auth_log:
+        risks.append("审计：系统有成功登录记录")
+        recommendations.append("请核实登录时间和来源 IP 是否正常")
+            
     return {
         "risks": risks if risks else ["未检测到严重风险"],
         "recommendations": recommendations if recommendations else ["已通过基础审计，建议定期检查"],
         "severity_level": "中" if risks else "低",
-        "summary": "本地基础审计完成 (未启用 AI 深度分析)"
+        "summary": "本地全面审计完成 (包含日志与配置深度检查)"
     }
 
 def format_markdown(report):

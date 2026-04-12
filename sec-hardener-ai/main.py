@@ -108,26 +108,34 @@ def analyze_snapshot(data, provider="gemini"):
             recommendations.append(f"确保 {name} 服务已配置安全访问限制")
 
     # 3. 日志分析 (暴力破解, 提权, 非法尝试)
-    if "Failed password" in auth_log:
-        count = auth_log.count("Failed password")
-        risks.append(f"登录异常：检测到 {count} 次密码错误登录尝试")
-        recommendations.append("检查是否有暴力破解攻击，考虑安装 fail2ban")
-    
-    if "sudo:" in auth_log:
-        risks.append("权限审计：发现 sudo 提权记录")
+    import re
+
+    # 提取失败登录信息 (用户名 + IP)
+    failed_attempts = re.findall(r"failed password for (?:invalid user )?(\S+) from (\d+\.\d+\.\d+\.\d+)", log_lower)
+    accepted_attempts = re.findall(r"accepted password for (\S+) from (\d+\.\d+\.\d+\.\d+)", log_lower)
+
+    if failed_attempts:
+        unique_failed = list(set(failed_attempts))
+        details = [f"{user} (IP: {ip})" for user, ip in unique_failed]
+        risks.append(f"登录异常：检测到 {len(failed_attempts)} 次失败登录尝试，涉及用户/IP: {', '.join(details)}")
+        recommendations.append("检查是否有暴力破解攻击，建议在防火墙封禁高频攻击 IP")
+
+    if accepted_attempts:
+        unique_accepted = list(set(accepted_attempts))
+        details = [f"{user} (IP: {ip})" for user, ip in unique_accepted]
+        risks.append(f"审计：以下用户近期有成功登录记录: {', '.join(details)}")
+        recommendations.append("请核实上述登录来源 IP 是否为可信设备")
+
+    if "sudo" in log_lower:
+        risks.append("权限审计：发现 sudo 提权或相关行为记录")
         recommendations.append("检查 sudo 日志记录的命令是否合法")
-        
-    if "Accepted" in auth_log:
-        risks.append("审计：系统有成功登录记录")
-        recommendations.append("请核实登录时间和来源 IP 是否正常")
-            
+
     return {
         "risks": risks if risks else ["未检测到严重风险"],
         "recommendations": recommendations if recommendations else ["已通过基础审计，建议定期检查"],
         "severity_level": "中" if risks else "低",
-        "summary": "本地全面审计完成 (包含日志与配置深度检查)"
+        "summary": "本地全面审计完成 (包含用户名与来源IP追踪)"
     }
-
 def format_markdown(report):
     md = f"### 🛡️ SecHardener-AI 安全审计报告\n"
     md += f"- **综合评级:** {report.get('severity_level', '未知')}\n"
